@@ -7,4 +7,10 @@ return {
       table.insert(opts.inlay_hints.exclude, "go")
     end,
   },
+  {
+    "leoluz/nvim-dap-go",
+    optional = true,
+    -- Büyük projelerde delve'in ilk derlemesi varsayılan 20 sn'yi aşabiliyor.
+    opts = { delve = { initialize_timeout_sec = 120 } },
+  },
 }
