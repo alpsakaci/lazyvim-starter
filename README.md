@@ -230,5 +230,5 @@ vim.g.lazyvim_php_lsp = "intelephense"   -- PHP LSP: intelephense instead of php
 | `<leader>e` / `<leader>E` | Snacks explorer (root / cwd); hidden files shown |
 | `<leader>ff` | Find files (hidden files included) |
 | `<leader>sg` | Grep (hidden files included) |
-| `<leader>x` / `<leader>tc` / `:tc` / `:tabclose` | Close the tab or buffer (splits stay intact) |
+| `<leader>x` / `<leader>tc` / `:tc` / `:tabclose` | Close the tab or buffer (splits stay intact). In the code tab (tab 2) only the buffer closes; if the code window itself is closed, it reopens on its own |
 | `<leader>uh` | Toggle inlay hints (off by default in Go) |

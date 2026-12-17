@@ -5,7 +5,11 @@ local map = vim.keymap.set
 
 -- Helper to close current Vim tabpage if multiple exist, or current buffer tab via Snacks.bufdelete()
 local function close_tab_or_buffer()
-  if #vim.api.nvim_list_tabpages() > 1 then
+  -- Çalışma alanının kod sekmesinde (sekme 2) sekmeyi değil, buffer'ı kapat;
+  -- pencere ve düzen (gezgin, dap-ui, terminal) yerinde kalsın.
+  local layout = package.loaded["workspace.layout"]
+  local in_code_tab = layout and layout.code_tab == vim.api.nvim_get_current_tabpage()
+  if #vim.api.nvim_list_tabpages() > 1 and not in_code_tab then
     vim.cmd("tabclose")
   else
     Snacks.bufdelete()

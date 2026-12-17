@@ -285,6 +285,9 @@ function M.lazygit(dir)
   local buf = vim.api.nvim_create_buf(false, true)
   lg.buf, lg.dir, lg.started = buf, dir, vim.uv.now()
   vim.api.nvim_win_set_buf(win, buf)
+  -- Sekme 1'de açılan seçiciler dosyayı bu pencereye açsın (claude terminaline
+  -- değil: winfixbuf yüzünden hata verir); BufWinEnter dosyayı sekme 2'ye taşır.
+  vim.w[win].snacks_main = true
   for opt, val in pairs({
     number = false,
     relativenumber = false,
@@ -464,33 +467,88 @@ function M.goto_code(on_ready)
   })
 end
 
---- Sekme 2'de dosya için kullanılacak pencere.
-function M.code_window()
-  local function usable(win)
-    local buf = vim.api.nvim_win_get_buf(win)
-    local ft = vim.bo[buf].filetype
-    return not is_float(win)
-      and not vim.wo[win].winfixbuf
-      and not ft:match("^dap") -- dap-ui panelleri (watches vb. buftype'ı boş)
-      and not ft:match("^snacks_")
-      and (vim.bo[buf].buftype == "" or vim.b[buf].workspace_scratch == true)
-  end
-  local cur = vim.api.nvim_get_current_win()
-  if usable(cur) then
-    return cur
-  end
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+--- Dosya açmaya uygun pencere mi (terminal, gezgin, dap-ui paneli değil)?
+local function usable(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local ft = vim.bo[buf].filetype
+  return not is_float(win)
+    and not vim.wo[win].winfixbuf
+    and not ft:match("^dap") -- dap-ui panelleri (watches vb. buftype'ı boş)
+    and not ft:match("^snacks_")
+    and (vim.bo[buf].buftype == "" or vim.b[buf].workspace_scratch == true)
+end
+
+--- Sekmedeki kod penceresi (önce snacks_main işaretli olan).
+---@param tab? integer
+---@return integer?
+local function find_code_window(tab)
+  local wins = vim.api.nvim_tabpage_list_wins(tab or 0)
+  for _, win in ipairs(wins) do
     if vim.w[win].snacks_main and usable(win) then
       return win
     end
   end
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+  for _, win in ipairs(wins) do
     if usable(win) then
       return win
     end
   end
+end
+
+--- Sekme 2'de kod penceresi kapatıldıysa yeniden aç: gezginin sağına (dap-ui
+--- altta kalsın), gezgin yoksa terminalin soluna. Seçiciler ve gezgin dosyayı
+--- bu pencerede açar; pencere olmazsa claude terminaline açmaya çalışıp
+--- (winfixbuf) hata veriyor ya da dap-ui paneline açıyorlardı.
+---@param enter? boolean
+---@return integer?
+function M.ensure_code_window(enter)
+  if not tab_valid(M.code_tab) then
+    return nil
+  end
+  local win = find_code_window(M.code_tab)
+  if win then
+    return win
+  end
+  local explorer, term
+  local term_buf = M.term_buf()
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(M.code_tab)) do
+    if not is_float(w) then
+      local buf = vim.api.nvim_win_get_buf(w)
+      if vim.bo[buf].filetype == "snacks_layout_box" then
+        explorer = w
+      elseif buf == term_buf then
+        term = w
+      end
+    end
+  end
+  local split = explorer and { split = "right", win = explorer } or { split = "left", win = term or -1 }
+  if not explorer and not term then
+    -- Sekmede hiç uygun pencere yok: sekmenin en soluna aç.
+    split = { split = "left", win = vim.api.nvim_tabpage_list_wins(M.code_tab)[1] }
+  end
+  win = vim.api.nvim_open_win(scratch_buf(), enter == true, split)
+  vim.w[win].snacks_main = true
+  if vim.api.nvim_get_current_tabpage() == M.code_tab then
+    M.pin()
+  end
+  return win
+end
+
+--- Sekme 2'de dosya için kullanılacak pencere.
+function M.code_window()
+  local cur = vim.api.nvim_get_current_win()
+  if usable(cur) then
+    return cur
+  end
+  if vim.api.nvim_get_current_tabpage() == M.code_tab then
+    return M.ensure_code_window(true)
+  end
+  local win = find_code_window(0)
+  if win then
+    return win
+  end
   -- Kod penceresi yoksa terminalin soluna aç.
-  local win = vim.api.nvim_open_win(scratch_buf(), true, { split = "left", win = M.win() or 0 })
+  win = vim.api.nvim_open_win(scratch_buf(), true, { split = "left", win = M.win() or 0 })
   vim.w[win].snacks_main = true
   M.pin()
   return win
@@ -587,6 +645,9 @@ function M.setup()
       scheduled = true
       vim.schedule(function()
         scheduled = false
+        if not M.exiting and vim.api.nvim_get_current_tabpage() == M.code_tab then
+          pcall(M.ensure_code_window)
+        end
         pcall(M.pin)
       end)
     end,
