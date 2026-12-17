@@ -495,10 +495,14 @@ local function find_code_window(tab)
   end
 end
 
---- Sekme 2'de kod penceresi kapatıldıysa yeniden aç: gezginin sağına (dap-ui
---- altta kalsın), gezgin yoksa terminalin soluna. Seçiciler ve gezgin dosyayı
---- bu pencerede açar; pencere olmazsa claude terminaline açmaya çalışıp
---- (winfixbuf) hata veriyor ya da dap-ui paneline açıyorlardı.
+--- Sekme 2'de kod penceresi kapatıldıysa yeniden, açılıştaki yerine aç:
+---   * gezgin varsa onun sağına (dap-ui REPL altta kalır),
+---   * gezgin yoksa dap-ui REPL'in üstüne (yoksa REPL tüm yüksekliği kaplar ve
+---     terminalin soluna açılan pencere birkaç sütuna sıkışır),
+---   * ikisi de yoksa terminalin soluna.
+--- Seçiciler ve gezgin dosyayı bu pencerede açar; pencere olmazsa claude
+--- terminaline açmaya çalışıp (winfixbuf) hata veriyor ya da dap-ui paneline
+--- açıyorlardı.
 ---@param enter? boolean
 ---@return integer?
 function M.ensure_code_window(enter)
@@ -509,21 +513,29 @@ function M.ensure_code_window(enter)
   if win then
     return win
   end
-  local explorer, term
+  local explorer, repl, term
   local term_buf = M.term_buf()
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(M.code_tab)) do
     if not is_float(w) then
       local buf = vim.api.nvim_win_get_buf(w)
-      if vim.bo[buf].filetype == "snacks_layout_box" then
+      local ft = vim.bo[buf].filetype
+      if ft == "snacks_layout_box" then
         explorer = w
+      elseif ft == "dap-repl" then
+        repl = w
       elseif buf == term_buf then
         term = w
       end
     end
   end
-  local split = explorer and { split = "right", win = explorer } or { split = "left", win = term or -1 }
-  if not explorer and not term then
-    -- Sekmede hiç uygun pencere yok: sekmenin en soluna aç.
+  local split
+  if explorer then
+    split = { split = "right", win = explorer }
+  elseif repl then
+    split = { split = "above", win = repl }
+  elseif term then
+    split = { split = "left", win = term }
+  else
     split = { split = "left", win = vim.api.nvim_tabpage_list_wins(M.code_tab)[1] }
   end
   win = vim.api.nvim_open_win(scratch_buf(), enter == true, split)
@@ -646,7 +658,12 @@ function M.setup()
       vim.schedule(function()
         scheduled = false
         if not M.exiting and vim.api.nvim_get_current_tabpage() == M.code_tab then
-          pcall(M.ensure_code_window)
+          -- :q sonrası odak gezgine/dap-ui'a düşer; yeni kod penceresine al.
+          local had_code = find_code_window(M.code_tab) ~= nil
+          local ok, win = pcall(M.ensure_code_window)
+          if ok and win and not had_code and not usable(vim.api.nvim_get_current_win()) then
+            vim.api.nvim_set_current_win(win)
+          end
         end
         pcall(M.pin)
       end)
