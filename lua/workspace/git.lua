@@ -3,8 +3,8 @@
 --
 -- lazygit tek bir repoda çalışır; root klasör repo olmadığı için burada
 -- repoları ve tüm repolardaki değişiklikleri tek yerde gösterip lazygit'i ilgili
--- repoya geçiriyoruz. lazygit içinden diğer repolara <C-r> (son repolar) ile de
--- geçilebilir.
+-- repoya geçiriyoruz. lazygit içinde <C-r> çalışma alanındaki repoları listeler
+-- (lazygit'in "son repolar" listesinin yerine; bkz. workspace/layout.lua).
 local repos = require("workspace.repos")
 
 local M = {}

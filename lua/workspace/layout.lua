@@ -329,6 +329,12 @@ function M.lazygit(dir)
     M.focus()
   end, { buffer = buf, desc = "Go to terminal (claude)" })
 
+  -- lazygit'in kendi <C-r>'ı (son repolar) yerine çalışma alanındaki repolar:
+  -- seçilen repoda lazygit yeniden başlar.
+  vim.keymap.set("t", "<C-r>", function()
+    require("workspace.git").repos()
+  end, { buffer = buf, desc = "Workspace Repos" })
+
   if old_job then
     pcall(vim.fn.jobstop, old_job)
   end
