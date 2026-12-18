@@ -13,6 +13,104 @@ return {
     config = function()
       local dap = require("dap")
 
+      -- VS Code launch.json'ı JSONC olarak okur: yorumlara ve sondaki virgüllere
+      -- (`[1, 2,]`, `{"a": 1,}`) izin verir. vim.json.decode yalnızca yorumları atlar,
+      -- sondaki virgülde "Expected value but found T_ARR_END" hatası verir. Decode'dan
+      -- önce string'lerin dışındaki yorumları ve sondaki virgülleri temizle.
+      local function strip_jsonc(str)
+        local out, i, n = {}, 1, #str
+        local pending_comma = false
+        while i <= n do
+          local c = str:sub(i, i)
+          if c == '"' then
+            if pending_comma then
+              table.insert(out, ",")
+              pending_comma = false
+            end
+            local j = i + 1
+            while j <= n do
+              local d = str:sub(j, j)
+              if d == "\\" then
+                j = j + 2
+              elseif d == '"' then
+                break
+              else
+                j = j + 1
+              end
+            end
+            table.insert(out, str:sub(i, j))
+            i = j + 1
+          elseif c == "/" and str:sub(i + 1, i + 1) == "/" then
+            i = (str:find("\n", i, true) or n + 1)
+          elseif c == "/" and str:sub(i + 1, i + 1) == "*" then
+            local e = str:find("*/", i + 2, true)
+            i = e and e + 2 or n + 1
+          elseif c == "," then
+            if pending_comma then
+              table.insert(out, ",")
+            end
+            pending_comma = true
+            i = i + 1
+          elseif c:match("%s") then
+            table.insert(out, c)
+            i = i + 1
+          else
+            if pending_comma and c ~= "]" and c ~= "}" then
+              table.insert(out, ",")
+            end
+            pending_comma = false
+            table.insert(out, c)
+            i = i + 1
+          end
+        end
+        return table.concat(out)
+      end
+      require("dap.ext.vscode").json_decode = function(str, opts)
+        return vim.json.decode(strip_jsonc(str), opts)
+      end
+
+      -- nvim-dap'in REPL'i (dap-ui'daki REPL paneli) ANSI renk kodlarını çizmez; vite,
+      -- yarn, go test gibi araçların renkli çıktısı "[32m[1mVITE[22m" gibi görünür.
+      -- Çıktı REPL'e yazılmadan önce ANSI kaçış dizilerini (renk/CSI ve OSC) temizle.
+      -- listeners.before, REPL'in output handler'ından önce aynı body ile çağrılır.
+      dap.listeners.before.event_output["strip_ansi"] = function(_, body)
+        if body and type(body.output) == "string" and body.output:find("\27", 1, true) then
+          body.output = body.output
+            :gsub("\27%][^\7\27]*\7", "") -- OSC ... BEL (örn. terminal başlığı, linkler)
+            :gsub("\27%][^\27]*\27\\", "") -- OSC ... ST
+            :gsub("\27%[[0-9;?]*[ -/]*[@-~]", "") -- CSI (renkler, imleç hareketleri)
+            :gsub("\27[@-Z\\-_]", "") -- diğer tek karakterli kaçışlar
+        end
+      end
+
+      -- js-debug ile çalışan, cwd'si projenin kökü olması gereken config tipleri.
+      local node_types = { node = true, ["pwa-node"] = true, ["node-terminal"] = true }
+
+      -- VS Code'un "node-terminal" tipi (JavaScript Debug Terminal): "command" alanındaki
+      -- komutu (örn. "yarn dev") terminalde çalıştırır ve başlattığı node süreçlerine
+      -- bağlanır. lang.typescript extra'sı bu tipi tanımlamaz. js-debug'in bağımsız DAP
+      -- sunucusu da "node-terminal" + "launch"ı desteklemez (o başlatıcı yalnızca VS Code
+      -- eklentisinde var; sunucu oturumu hemen kapatır). Bu yüzden config'i pwa-node
+      -- karşılığına çevir: komut shell ile runtimeExecutable olarak çalışır, js-debug
+      -- NODE_OPTIONS ile komutun başlattığı node süreçlerine otomatik bağlanır.
+      if not dap.adapters["node-terminal"] then
+        dap.adapters["node-terminal"] = function(cb, config)
+          if config.request == "launch" and config.command then
+            config.type = "pwa-node"
+            config.runtimeExecutable = config.runtimeExecutable or "/bin/sh"
+            config.runtimeArgs = { "-c", config.command }
+            config.command = nil
+            config.console = config.console or "integratedTerminal"
+          end
+          local adapter = dap.adapters["pwa-node"]
+          if type(adapter) == "function" then
+            adapter(cb, config)
+          else
+            cb(adapter)
+          end
+        end
+      end
+
       -- ${workspaceRoot}, ${workspaceFolder}, ${workspaceFolderBasename} değişkenlerini
       -- (anahtar ve değerlerde, iç içe) verilen köke göre açar.
       local function expand_workspace_vars(val, root)
@@ -82,10 +180,29 @@ return {
           return {}
         end
         local project = vim.fn.fnamemodify(root, ":t")
-        return vim.tbl_map(function(config)
+        local function finish(config)
           config = expand_workspace_vars(config, root)
           config.name = "[" .. project .. "] " .. config.name
+          -- cwd'si olmayan JS launch config'i kendi projesinde çalışsın (bkz. node_launch_defaults).
+          if node_types[config.type] and config.request == "launch" and config.cwd == nil then
+            config.cwd = root
+          end
           return config
+        end
+        return vim.tbl_map(function(config)
+          -- launch.json'da "inputs" varsa nvim-dap config'e ${input:...} değerlerini
+          -- başlatırken soran bir __call metatable'ı ekler. expand_workspace_vars yeni
+          -- tablo döndürdüğü için metatable kaybolur ve ${input:...} çözülmeden kalır
+          -- (örn. envFile ".../${input:portalEnvFile}" olur). Metatable'ı koru.
+          local mt = getmetatable(config)
+          if mt and type(mt.__call) == "function" then
+            return setmetatable(finish(config), {
+              __call = function()
+                return finish(mt.__call())
+              end,
+            })
+          end
+          return finish(config)
         end, configs)
       end
 
@@ -121,6 +238,22 @@ return {
       -- sırasız gezildiği için adımların sırası burada garanti edilir.
       dap.listeners.on_config["project_prepare"] = function(config)
         config = expand_workspace_vars(config, project_root())
+
+        -- JS (node/pwa-node/node-terminal) launch config'leri için VS Code varsayılanları:
+        --  * cwd yoksa VS Code ${workspaceFolder} kullanır; js-debug'in bağımsız sunucusu ise
+        --    ev klasörüne düşer ve "yarn dev" gibi komutlar "Couldn't find a package.json
+        --    file in /Users/..." ile hemen çıkar. Alt proje config'lerinde cwd zaten
+        --    read_project_configs'ta projenin köküne ayarlanıyor; burası yedek.
+        --  * yarn/npm'in kendi node süreçleri için "Could not read source map" uyarılarını
+        --    engelle.
+        if node_types[config.type] and config.request == "launch" then
+          if config.cwd == nil then
+            config.cwd = project_root()
+          end
+          if config.resolveSourceMapLocations == nil then
+            config.resolveSourceMapLocations = { "**", "!**/node_modules/**" }
+          end
+        end
 
         -- Delve varsayılan olarak outputMode="local" kullanır: debug edilen programın
         -- stdout/stderr'i dlv'nin kendi (detached) terminaline gider ve hiçbir yerde
