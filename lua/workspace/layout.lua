@@ -729,6 +729,8 @@ function M.setup()
       -- Sekme 2'yi hazırla (gezgin, dap-ui, terminal), sonra sekme 1'de claude ile başla.
       M.goto_code(M.focus)
     end)
+  else
+    repos.root() -- düzen kapalıyken de arama kökü açılış klasörü olsun
   end
 end
 

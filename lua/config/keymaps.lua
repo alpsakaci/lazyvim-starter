@@ -54,6 +54,19 @@ end
 map("n", "<leader>1", goto_agent, { desc = "Tab 1: lazygit + terminal" })
 map("n", "<leader>2", goto_code, { desc = "Tab 2: code" })
 
+-- Arama: LazyVim'in "root dir"i (aktif buffer'ın reposu) yerine nvim'in açıldığı
+-- klasörde ara (lua/workspace/repos.lua root(); sonradan :cd yapılsa da değişmez).
+local function pick_in_root(source)
+  return function()
+    LazyVim.pick(source, { cwd = require("workspace.repos").root() })()
+  end
+end
+map("n", "<leader><space>", pick_in_root("files"), { desc = "Find Files (Workspace)" })
+map("n", "<leader>ff", pick_in_root("files"), { desc = "Find Files (Workspace)" })
+map("n", "<leader>/", pick_in_root("live_grep"), { desc = "Grep (Workspace)" })
+map("n", "<leader>sg", pick_in_root("live_grep"), { desc = "Grep (Workspace)" })
+map({ "n", "x" }, "<leader>sw", pick_in_root("grep_word"), { desc = "Visual selection or word (Workspace)" })
+
 -- Git: tüm repolar
 map("n", "<leader>gg", function() require("workspace.git").lazygit_current() end, { desc = "Lazygit (file's repo / pick)" })
 map("n", "<leader>gw", function() require("workspace.git").repos() end, { desc = "Workspace Repos" })
