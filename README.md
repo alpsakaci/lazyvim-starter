@@ -1,12 +1,155 @@
-# LazyVim IDE: Python, Go, PHP, Flutter + multi-repo workspace
+# LazyVim IDE: Python, Go, PHP, Flutter, JS/TS + multi-repo workspace
 
-A personal Neovim configuration built on [LazyVim](https://github.com/LazyVim/LazyVim). It includes:
+A personal Neovim configuration built on [LazyVim](https://github.com/LazyVim/LazyVim) that turns the terminal into a full IDE for working on **several related repos at once** (for example a backend, a mobile app and an admin panel kept side by side in one folder) together with an AI agent (Claude Code).
 
-- **Languages:** Python, Go, PHP and Dart/Flutter, each with LSP, linting, formatting, debugging and tests.
-- **Debugging:** reads `.vscode/launch.json`, including the configs of projects in subfolders, and can run several debug sessions at once.
-- **Workspace:** four screens (tabs), picked from the bar on the top line (click) or with `Option-1..4`. Screen 1: lazygit + claude. Screen 2: file explorer + code + the same claude terminal. Screen 3: file explorer + code + dap-ui. Screen 4: file explorer + code + a shell in the start folder. The explorer and the code window stay in the same place in screens 2–4.
-- **Task runner:** builds a task list from `Makefile`, `go.mod` and `pubspec.yaml`.
-- **Multi-repo git:** shows the changes in every repo of the workspace in one picker.
+## What it is for
+
+Most projects I work on are a folder of sibling repos:
+
+```
+~/projects/myapp/
+├── myapp/            # Go or Python backend
+├── myapp_mobile/     # Flutter app
+└── myapp_admin/      # JS/TS frontend
+```
+
+Opening Neovim in the parent folder (`cd ~/projects/myapp && nvim`) gives one workspace for all of them:
+
+- **Git across all repos:** lazygit for any repo, plus one picker that lists the changes in every repo, with stage / restore / fetch / pull.
+- **Debugging across all repos:** every project's `.vscode/launch.json` is read, so the same configs as VS Code work here; several debug sessions (e.g. backend + app) can run at once.
+- **Tasks across all repos:** `make` targets, `go run/test`, `flutter run/test/analyze` from every project in one list.
+- **Languages:** Python, Go, PHP, Dart/Flutter and JavaScript/TypeScript, each with LSP, linting, formatting, debugging and tests.
+- **AI agent next to the code:** Claude Code runs in a terminal on the right, always the same session, visible from the git and code screens.
+
+## How it works
+
+On startup (`nvim` or `nvim <folder>`) the workspace builds four **screens** (tabs). Pick a screen by clicking its name on the top bar, with `Option-1..4`, or with `<leader>1..4`.
+
+| Screen | Layout | Use it for |
+|---|---|---|
+| **1 Git** | lazygit · claude | Reviewing and committing changes, asking claude about them |
+| **2 Code** | explorer · code · claude | Writing code with claude beside you |
+| **3 Debug** | explorer · code · dap-ui (scopes, watches, stacks, breakpoints, REPL) | Debugging with `F5` from `launch.json` |
+| **4 Term** | explorer · code · shell in the start folder | Running commands; the shell restarts if you exit it |
+
+The explorer and code window stay in the same place in screens 2–4, and the right-hand column has the same width on every screen, so switching screens does not move anything you are reading.
+
+A typical session:
+
+1. `cd ~/projects/myapp && nvim` — screen 1 opens with lazygit and claude.
+2. Ask claude for a change, or switch to screen 2 (`Option-2`) and edit; open files from lazygit with `e`.
+3. `<leader>rr` to run a task (e.g. `make dev`, `flutter run`) in a bottom terminal; `<leader>rl` restarts it.
+4. `Option-3`, set breakpoints with `<leader>db`, start with `F5`; pick a config from any project's `launch.json`. `<leader>dn` starts a second session in parallel.
+5. `<leader>gW` to see every repo's changes, then back to screen 1 to commit.
+
+Opening Neovim with a file (`nvim foo.go`), from inside another Neovim terminal, or with `vim.g.workspace_autostart = false` skips the workspace and gives plain LazyVim.
+
+---
+
+## Installation
+
+### 1. Install the system tools
+
+**macOS (Homebrew)**
+
+```bash
+xcode-select --install                       # C compiler for treesitter parsers
+brew install neovim git ripgrep fd lazygit curl
+brew install --cask font-jetbrains-mono-nerd-font
+
+# Only the languages you use:
+brew install node                            # JS/TS, and needed by pyright, intelephense, php-debug-adapter
+brew install python                          # Python
+brew install go                              # Go
+brew install php composer                    # PHP
+brew install --cask flutter                  # Dart/Flutter (plus Xcode / Android Studio for devices)
+pecl install xdebug                          # PHP debugging (see "Installing Xdebug" under PHP below)
+
+# AI agent in the right-hand terminal (optional):
+npm install -g @anthropic-ai/claude-code
+```
+
+**Linux (Debian/Ubuntu)**
+
+```bash
+sudo apt install git build-essential curl unzip tar gzip ripgrep fd-find
+# Neovim ≥ 0.11: the apt package is usually too old; use the release tarball or AppImage
+#   https://github.com/neovim/neovim/releases
+# lazygit: https://github.com/jesseduffield/lazygit#installation
+# Node, Python 3 (+ python3-venv), Go, PHP + Composer, Flutter: as needed
+# Nerd Font: download from https://www.nerdfonts.com and select it in your terminal
+```
+
+Check the versions: `nvim --version` (≥ 0.11), `git --version` (≥ 2.19).
+
+### 2. Set up the terminal
+
+- Select the **Nerd Font** in your terminal's profile, otherwise icons show as boxes.
+- Use a **true-color** terminal (Ghostty, kitty, WezTerm, iTerm2; Terminal.app also works).
+- **Option key:** the screen shortcuts work either way. With Option as a normal key (macOS default) it sends `¡ ™ £ ¢`, which are mapped; with Option as Meta/Alt (Ghostty, kitty, WezTerm) it sends `<M-1>..<M-4>`, also mapped. iTerm2's "Esc+" setting does not reach terminal mode, so leave Option as "Normal" there.
+
+### 3. Back up any existing Neovim config
+
+```bash
+mv ~/.config/nvim{,.bak}
+mv ~/.local/share/nvim{,.bak}
+mv ~/.local/state/nvim{,.bak}
+mv ~/.cache/nvim{,.bak}
+```
+
+Skip the lines for folders that do not exist.
+
+### 4. Clone and link the config
+
+```bash
+git clone https://github.com/alpsakaci/lazyvim-starter.git ~/projects-alpsakaci/lazyvim-starter
+ln -s ~/projects-alpsakaci/lazyvim-starter ~/.config/nvim
+```
+
+`~/.config/nvim` is a symlink, so edit the files in the repo and commit from there. (Cloning straight into `~/.config/nvim` also works.)
+
+### 5. First launch
+
+```bash
+nvim
+```
+
+- lazy.nvim installs itself and every plugin at the versions in `lazy-lock.json`. Wait until it finishes, then quit and reopen Neovim.
+- Mason installs the LSP servers, linters, formatters and debuggers in the background. Watch progress with `:Mason`; a tool whose system dependency is missing (e.g. `gopls` without Go) shows as failed.
+- Treesitter parsers compile the first time a file of that language is opened.
+
+### 6. Check the installation
+
+```vim
+:checkhealth   " missing dependencies (look at lazy, mason, snacks, nvim-treesitter)
+:Mason         " LSP / formatter / debugger install status
+:Lazy          " plugin status
+:LspInfo       " in a source file: is the language server attached?
+```
+
+Then open a project folder (`cd <folder> && nvim`) and check that the four screens appear on the top bar.
+
+### 7. Per-project setup
+
+- **Debugging:** add `.vscode/launch.json` to each project (the same file VS Code uses). When Neovim is opened in the parent folder, `F5` lists the configs of every subproject (the current file's project first, each name prefixed with `[project]`).
+- **Python:** create a virtualenv in the project and pick it with `<leader>cv`; install `pytest` there for tests.
+- **PHP:** install PHPUnit/Pest in the project for tests, enable Xdebug for debugging.
+- **Flutter:** `flutter doctor` should pass; `config/*.json` files are offered as `--dart-define-from-file` when running.
+
+### Updating
+
+```bash
+cd ~/projects-alpsakaci/lazyvim-starter && git pull
+```
+
+Then in Neovim: `:Lazy restore` (plugins to the versions in `lazy-lock.json`) and `:MasonUpdate`. `:Lazy update` moves plugins to their latest versions and changes `lazy-lock.json`; commit it if everything works.
+
+### Uninstalling
+
+```bash
+rm ~/.config/nvim                          # the symlink only
+rm -rf ~/.local/share/nvim ~/.local/state/nvim ~/.cache/nvim
+```
 
 ---
 
@@ -101,6 +244,14 @@ xdebug.client_port=9003
 | Tasks | `flutter run/test/analyze/pub get` | Flutter SDK |
 | **System** | **Flutter SDK** (`flutter` and `dart` on `PATH`), plus Xcode and/or Android Studio for devices and emulators | |
 
+#### JavaScript / TypeScript
+
+| Component | Tool | Source |
+|---|---|---|
+| LSP | `vtsls` | Mason (needs Node) |
+| Debug | `js-debug-adapter` (`pwa-node`; `node-terminal` configs such as `"command": "yarn dev"` also work) | Mason (needs Node) |
+| **System** | **Node.js** (+ yarn/pnpm if the project uses them) | |
+
 #### Lua and shell
 
 | Component | Tool | Source |
@@ -125,43 +276,13 @@ xdebug.client_port=9003
 
 ---
 
-## Quick install (macOS)
-
-```bash
-# System tools
-xcode-select --install
-brew install neovim git ripgrep fd lazygit node python go php composer
-brew install --cask font-jetbrains-mono-nerd-font
-brew install --cask flutter                 # for Dart/Flutter
-npm install -g @anthropic-ai/claude-code    # for the right-hand terminal
-pecl install xdebug                         # for PHP debugging (see the ini settings above)
-
-# Configuration
-git clone https://github.com/alpsakaci/lazyvim-starter.git ~/projects-alpsakaci/lazyvim-starter
-ln -s ~/projects-alpsakaci/lazyvim-starter ~/.config/nvim
-
-nvim   # plugins install from lazy-lock.json; tools install through Mason
-```
-
-After installing, check from inside Neovim:
-
-```vim
-:checkhealth   " missing dependencies
-:Mason         " LSP/formatter/debugger install status
-:Lazy          " plugins
-```
-
-> `~/.config/nvim` is a symlink to this repo, so make changes in the repo directly. `:Lazy update` changes `lazy-lock.json`; remember to commit it.
-
----
-
 ## Settings (`lua/config/options.lua`)
 
 ```lua
-vim.g.workspace_autostart = false        -- don't build the two-tab layout on startup
+vim.g.workspace_autostart = false        -- don't build the four-screen workspace on startup
 vim.g.workspace_agent_cmd = false        -- don't start claude in the terminal (or e.g. "claude --continue")
-vim.g.workspace_terminal_width = 80      -- claude terminal width in screens 1 and 2 (default: 40% of the screen)
-vim.g.workspace_code_explorer = false    -- don't open the explorer in screens 2 and 3
+vim.g.workspace_terminal_width = 80      -- right-hand column width on every screen (default: 40% of the screen)
+vim.g.workspace_code_explorer = false    -- don't open the explorer in screens 2–4
 vim.g.lazyvim_php_lsp = "intelephense"   -- PHP LSP: intelephense instead of phpactor
 ```
 
@@ -184,7 +305,7 @@ vim.g.lazyvim_php_lsp = "intelephense"   -- PHP LSP: intelephense instead of php
 | `<C-l>` in lazygit | Move to the terminal |
 | `Option-K` (`˚`) | Redraw the screen, in every mode (e.g. after Terminal.app's Cmd+K wipes it) |
 
-> If Option is not set to act as Meta (the macOS default), the characters `¡` / `™` do the same. iTerm2's "Esc+" setting does not work in terminal mode.
+> If Option is not set to act as Meta (the macOS default), the characters `¡` `™` `£` `¢` do the same. iTerm2's "Esc+" setting does not work in terminal mode.
 
 ### Git (all repos)
 
