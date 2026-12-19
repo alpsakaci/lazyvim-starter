@@ -180,6 +180,7 @@ vim.g.lazyvim_php_lsp = "intelephense"   -- PHP LSP: intelephense instead of php
 | `<C-h>` in the terminal | Move left |
 | `<C-\><C-n>` in the terminal | Switch to normal mode |
 | `<C-l>` in lazygit | Move to the terminal |
+| `Option-K` (`˚`) | Redraw the screen, in every mode (e.g. after Terminal.app's Cmd+K wipes it) |
 
 > If Option is not set to act as Meta (the macOS default), the characters `¡` / `™` do the same. iTerm2's "Esc+" setting does not work in terminal mode.
 

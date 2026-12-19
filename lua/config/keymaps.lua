@@ -51,6 +51,11 @@ end
 for _, lhs in ipairs({ "<M-2>", "™" }) do
   map({ "n", "t", "i" }, lhs, goto_code, { desc = "Tab 2: code" })
 end
+-- Ekranı yeniden çiz: Terminal.app'te Cmd+K ekranı nvim'in haberi olmadan siler ve arayüz
+-- bozuk kalır (tuş nvim'e ulaşmaz, engellenemez). Option-K ile her modda düzelt.
+-- U.S. düzende Option-K "˚" gönderir. <M-k> eşlenmedi: LazyVim'de "satırı yukarı taşı".
+map({ "n", "t", "i", "x" }, "˚", "<Cmd>redraw!<CR>", { desc = "Redraw screen (after Cmd+K)" })
+
 map("n", "<leader>1", goto_agent, { desc = "Tab 1: lazygit + terminal" })
 map("n", "<leader>2", goto_code, { desc = "Tab 2: code" })
 
