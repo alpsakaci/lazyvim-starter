@@ -332,6 +332,20 @@ function M.lazygit(dir)
     M.focus()
   end, { buffer = buf, desc = "Go to terminal (claude)" })
 
+  -- Çift Esc: normal mod. İlk Esc gecikmeden lazygit'e gider (geri çıkma vb.);
+  -- 200 ms içinde ikincisi gelirse normal moda geçilir. Claude terminalinde yok:
+  -- orada çift Esc claude'un kendi kısayolu.
+  local last_esc = 0
+  vim.keymap.set("t", "<Esc>", function()
+    local now = vim.uv.hrtime()
+    if now - last_esc < 200e6 then
+      last_esc = 0
+      return "<C-\\><C-n>"
+    end
+    last_esc = now
+    return "<Esc>"
+  end, { buffer = buf, expr = true, desc = "Double Esc: normal mode" })
+
   -- lazygit'in kendi <C-r>'ı (son repolar) yerine çalışma alanındaki repolar:
   -- seçilen repoda lazygit yeniden başlar.
   vim.keymap.set("t", "<C-r>", function()
@@ -616,6 +630,69 @@ function M.setup()
       end
     end,
   })
+
+  -- Odak lazygit'te değilken (ör. claude terminalinde) touchpad / tekerlek lazygit
+  -- penceresini kaydırmasın. Odak lazygit'teyse olay her zamanki gibi lazygit'e gider.
+  -- Alttaki bar (global statusline) ve komut satırı üstünde de kaydırma yok: nvim
+  -- orada altındaki sütundaki pencereyi (lazygit ya da claude) kaydırıyor.
+  for _, key in ipairs({ "<ScrollWheelUp>", "<ScrollWheelDown>", "<ScrollWheelLeft>", "<ScrollWheelRight>" }) do
+    vim.keymap.set({ "n", "i", "x", "t" }, key, function()
+      local pos = vim.fn.getmousepos()
+      local bar_row = vim.o.lines - vim.o.cmdheight + 1 -- komut satırının ilk satırı
+      if vim.o.laststatus == 3 then
+        bar_row = bar_row - 1 -- global statusline
+      end
+      if pos.screenrow >= bar_row then
+        return ""
+      end
+      local lg_win = M.lg.win
+      if win_valid(lg_win) and pos.winid == lg_win and vim.api.nvim_get_current_win() ~= lg_win then
+        return ""
+      end
+      return key
+    end, { expr = true, replace_keycodes = true, desc = "Scroll (not lazygit when unfocused, not on the bar)" })
+  end
+
+  -- lazygit'e tıklayınca (normal moddayken ya da başka pencereden) doğrudan
+  -- terminal moduna geç ve tıklamayı lazygit'e ilet; normal mod yalnızca çift
+  -- Esc ile. lazygit zaten terminal modunda odaktaysa tıklama olduğu gibi gider.
+  local function lg_click_target()
+    local lg_win = M.lg.win
+    if not win_valid(lg_win) then
+      return nil
+    end
+    local pos = vim.fn.getmousepos()
+    if pos.winid ~= lg_win then
+      return nil
+    end
+    if vim.fn.mode() == "t" and vim.api.nvim_get_current_win() == lg_win then
+      return nil
+    end
+    return lg_win, pos
+  end
+  vim.keymap.set({ "n", "t" }, "<LeftMouse>", function()
+    local lg_win, pos = lg_click_target()
+    if not lg_win then
+      return "<LeftMouse>"
+    end
+    vim.schedule(function()
+      if not win_valid(lg_win) then
+        return
+      end
+      vim.api.nvim_set_current_win(lg_win)
+      vim.cmd.startinsert()
+      local row, col = pos.screenrow - 1, pos.screencol - 1
+      vim.api.nvim_input_mouse("left", "press", "", 0, row, col)
+      vim.api.nvim_input_mouse("left", "release", "", 0, row, col)
+    end)
+    return ""
+  end, { expr = true, replace_keycodes = true, desc = "Click lazygit: terminal mode" })
+  -- Bu tıklamanın bırakma / sürükleme olayları nvim'e gitmesin (seçim yapmasın).
+  for _, key in ipairs({ "<LeftRelease>", "<LeftDrag>" }) do
+    vim.keymap.set({ "n", "t" }, key, function()
+      return lg_click_target() and "" or key
+    end, { expr = true, replace_keycodes = true })
+  end
 
   -- Sekme 1'e dosya açılırsa (seçici, :e, gf, ...) sekme 2'ye taşı; sekme 1'de
   -- yalnızca lazygit ve terminal kalsın.
