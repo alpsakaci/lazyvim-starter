@@ -1,20 +1,30 @@
--- Çalışma alanı düzeni: iki sekme, ortak bir terminal (claude).
+-- Çalışma alanı düzeni: dört ekran (sekme), ortak bir claude terminali.
 --
---   Sekme 1: vibecoding                  Sekme 2: manuel kod + debug
---   ┌──────────────────────┬──────────┐  ┌────────┬─────────────┬──────────┐
---   │ lazygit              │ terminal │  │ gezgin │ kod         │ terminal │
---   │ (kalıcı; q ile       │ (claude) │  │        │             │ (aynı    │
---   │  çıkılırsa yeniden   │   (40)   │  ├────────┴─────────────┤  claude) │
---   │  başlar)             │          │  │ dap-ui (hep açık)    │   (40)   │
---   └──────────────────────┴──────────┘  └──────────────────────┴──────────┘
+--   1 Git                          2 Code
+--   ┌──────────────┬───────────┐   ┌────────┬──────────┬───────────┐
+--   │ lazygit      │ terminal  │   │ gezgin │ kod      │ terminal  │
+--   │ (kalıcı; q   │ (claude)  │   │        │          │ (aynı     │
+--   │  ile çıkılır-│  ekranın  │   │        │          │  claude)  │
+--   │  sa yeniden  │   %40'ı   │   │        │          │           │
+--   │  başlar)     │           │   │        │          │           │
+--   └──────────────┴───────────┘   └────────┴──────────┴───────────┘
+--   3 Debug                        4 Term
+--   ┌────────┬──────────┬───────────┐   ┌────────┬──────────┬───────────┐
+--   │ gezgin │ kod      │ dap-ui    │   │ gezgin │ kod      │ kabuk     │
+--   │        │          │ (scopes,  │   │        │          │ (kök      │
+--   │        │          │  stacks,  │   │        │          │  klasörde;│
+--   │        │          │  REPL...) │   │        │          │  kalıcı)  │
+--   └────────┴──────────┴───────────┘   └────────┴──────────┴───────────┘
 --
--- Aynı terminal iki sekmede gösterilir. nvim terminal boyutunu onu gösteren
--- pencerelerin en küçüğüne göre ayarlar; iki pencere de aynı boyutta (40 sütun,
--- tam yükseklik) tutulduğu için sekme değiştirmek terminali (claude'un ekranını)
--- yeniden boyutlandırmaz.
+-- Ekranlar en üst satırdaki bar'dan (fareyle) ya da Option-1..4 ile seçilir.
+-- Aynı claude terminali 1 ve 2'de gösterilir. nvim terminal boyutunu onu
+-- gösteren pencereye göre ayarlar; iki pencere de aynı boyutta (aynı genişlik,
+-- tam yükseklik) tutulduğu için ekran değiştirmek claude'u yeniden boyutlandırmaz.
+-- 2, 3 ve 4 aynı buffer'ları gösterir (imleç konumu her ekranda ayrı); gezginin
+-- açık klasörleri ortaktır. Gezgin ve kod üç ekranda da aynı yerde ve aynı
+-- boyuttadır: sağ sütun (claude, dap-ui, kabuk) hep aynı genişliktedir.
 --
--- Sekme 1'de yalnızca lazygit ve terminal bulunur: lazygit'te `e` ile açılan
--- dosyalar, seçicilerden açılan dosyalar ve debug sekme 2'ye gider.
+-- 1'de yalnızca lazygit ve claude bulunur: oraya açılan dosyalar 2'ye gider.
 local repos = require("workspace.repos")
 
 local M = {}
@@ -23,13 +33,21 @@ local M = {}
 M.agent_tab = nil
 ---@type integer?
 M.code_tab = nil
+---@type integer?
+M.debug_tab = nil
+---@type integer?
+M.shell_tab = nil
+
+--- 4. ekrandaki kabuk.
+M.shell = { buf = nil }
 
 --- Sekme 1'deki lazygit: kalıcı pencere, içindeki süreç değişebilir.
 M.lg = { win = nil, buf = nil, job = nil, dir = nil, started = 0 }
 
---- Terminal genişliği. Değiştirmek için options.lua'da: vim.g.workspace_terminal_width = 50
+--- Claude terminalinin genişliği (1 ve 2'de aynı): varsayılan ekranın %40'ı.
+--- Değiştirmek için options.lua'da: vim.g.workspace_terminal_width = 80
 function M.width()
-  return vim.g.workspace_terminal_width or 40
+  return vim.g.workspace_terminal_width or math.floor(vim.o.columns * 0.4)
 end
 
 --- Gezgin genişliği (sekme 2).
@@ -135,11 +153,16 @@ function M.win(tab)
   end
 end
 
---- Terminali mevcut sekmenin en sağına, tam yükseklikte ve sabit genişlikte
+--- Terminali (claude ya da 4'teki kabuk) mevcut sekmenin en sağına, tam yükseklikte ve sabit genişlikte
 --- yerleştir; gezgini de sabit genişliğe döndür. Senkron çalışır: aradaki
 --- durum ekrana çizilmez, terminal boyut değişikliği görmez.
 function M.pin()
+  -- Sağ sütun: 1 ve 2'de claude terminali, 4'te kabuk.
   local term = M.win()
+  if not term and M.shell.buf then
+    local win = vim.fn.bufwinid(M.shell.buf)
+    term = win ~= -1 and vim.api.nvim_win_get_tabpage(win) == vim.api.nvim_get_current_tabpage() and win or nil
+  end
   if term then
     local layout = vim.fn.winlayout()
     local last = layout[1] == "row" and layout[2][#layout[2]]
@@ -152,34 +175,34 @@ function M.pin()
       vim.api.nvim_win_set_width(term, M.width())
     end
   end
-  local dapui_open, explorer = false, nil
+  local dapui_wins = {}
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     local ft = vim.bo[vim.api.nvim_win_get_buf(win)].filetype
     if not is_float(win) and ft == "snacks_layout_box" then
-      explorer = win
       if vim.api.nvim_win_get_width(win) ~= M.explorer_width then
         vim.api.nvim_win_set_width(win, M.explorer_width)
       end
     end
-    dapui_open = dapui_open or ft:match("^dapui_") ~= nil
+    if not is_float(win) and (ft:match("^dapui_") or ft == "dap-repl") then
+      dapui_wins[#dapui_wins + 1] = win
+    end
   end
-  if not (dapui_open and package.loaded["dapui"]) then
+  if #dapui_wins == 0 or not package.loaded["dapui"] then
     return
   end
-  local dapui = require("dapui")
-  -- dap-ui açıkken gezgin sonradan açıldıysa tam boy olur ve dap-ui yalnızca
-  -- kodun altında sıkışır. Düzeni açılıştakine getir: dap-ui gezgin + kodun
-  -- altında, terminal sağda tam boy. (Senkron: ara durum çizilmez.)
-  if explorer and term and vim.api.nvim_win_get_height(explorer) >= vim.api.nvim_win_get_height(term) then
-    dapui.close()
-    dapui.open({ reset = true })
-    vim.api.nvim_win_call(term, function()
-      vim.cmd("wincmd L")
-    end)
-    vim.api.nvim_win_set_width(term, M.width())
-  end
   -- dap-ui bölme boyutlarını kalan alana göre yeniden dağıt.
-  pcall(dapui.open, { reset = true })
+  pcall(require("dapui").open, { reset = true })
+  -- dap-ui sütunu (3. ekran) claude terminaliyle (2. ekran) aynı genişlikte:
+  -- gezgin ve kod iki ekranda aynı yerde ve aynı boyutta kalır.
+  for _, win in ipairs(dapui_wins) do
+    if vim.api.nvim_win_is_valid(win) then
+      vim.wo[win].winfixwidth = true
+    end
+  end
+  local col = dapui_wins[1]
+  if vim.api.nvim_win_is_valid(col) and vim.api.nvim_win_get_width(col) ~= M.width() then
+    vim.api.nvim_win_set_width(col, M.width())
+  end
 end
 
 --- Sekme 2'de terminali (sekme 1'deki ile aynı buffer) sağda göster.
@@ -421,66 +444,6 @@ local function build_agent()
   end
 end
 
-function M.goto_agent()
-  if tab_valid(M.agent_tab) then
-    if vim.api.nvim_get_current_tabpage() ~= M.agent_tab then
-      vim.api.nvim_set_current_tabpage(M.agent_tab)
-    end
-    return
-  end
-  vim.cmd("0tabnew")
-  build_agent()
-end
-
---- Sekme 2'ye geç (yoksa oluştur: gezgin, kod, dap-ui, terminal). `on_ready`
---- sekme hazır olunca çağrılır: gezgin bir sonraki döngüde açıldığı için, sekme
---- yeni oluşturulduysa gezgin gösterildikten sonra.
----@param on_ready? fun()
-function M.goto_code(on_ready)
-  if tab_valid(M.code_tab) then
-    if vim.api.nvim_get_current_tabpage() ~= M.code_tab then
-      vim.api.nvim_set_current_tabpage(M.code_tab)
-    end
-    if on_ready then
-      on_ready()
-    end
-    return
-  end
-  vim.cmd("$tabnew")
-  M.code_tab = vim.api.nvim_get_current_tabpage()
-  local code = vim.api.nvim_get_current_win()
-  -- Snacks seçicileri (gezgin, dosya bul, grep) dosyayı bu pencerede açsın;
-  -- yoksa buftype'ı boş olan ilk pencereyi seçiyor (ör. dap-ui watches).
-  vim.w[code].snacks_main = true
-  local tabnew_buf = vim.api.nvim_get_current_buf()
-  vim.api.nvim_win_set_buf(code, scratch_buf())
-  pcall(vim.api.nvim_buf_delete, tabnew_buf, { force = true })
-  show_term_in_code_tab()
-
-  local function ready()
-    -- dap-ui hep açık (bkz. workspace/debug.lua).
-    if package.loaded["dapui"] or pcall(require, "dapui") then
-      pcall(require("workspace.debug").open_ui_here)
-    end
-    M.pin()
-    if win_valid(code) then
-      vim.api.nvim_set_current_win(code) -- odak gezginde değil kodda olsun
-    end
-    if on_ready then
-      on_ready()
-    end
-  end
-  if vim.g.workspace_code_explorer == false then
-    return ready()
-  end
-  Snacks.explorer({
-    cwd = repos.root(),
-    on_show = function()
-      vim.schedule(ready)
-    end,
-  })
-end
-
 --- Dosya açmaya uygun pencere mi (terminal, gezgin, dap-ui paneli değil)?
 local function usable(win)
   local buf = vim.api.nvim_win_get_buf(win)
@@ -509,27 +472,243 @@ local function find_code_window(tab)
   end
 end
 
---- Sekme 2'de kod penceresi kapatıldıysa yeniden, açılıştaki yerine aç:
----   * gezgin varsa onun sağına (dap-ui REPL altta kalır),
----   * gezgin yoksa dap-ui REPL'in üstüne (yoksa REPL tüm yüksekliği kaplar ve
----     terminalin soluna açılan pencere birkaç sütuna sıkışır),
----   * ikisi de yoksa terminalin soluna.
+-- ── Ekranlar ─────────────────────────────────────────────────────────────
+
+M.screens = {
+  { key = "agent_tab", name = "Git" },
+  { key = "code_tab", name = "Code" },
+  { key = "debug_tab", name = "Debug" },
+  { key = "shell_tab", name = "Term" },
+}
+
+--- Sekme kaçıncı ekran (değilse nil)?
+---@param tab? integer
+---@return integer?
+function M.screen_of(tab)
+  tab = tab or vim.api.nvim_get_current_tabpage()
+  for i, sc in ipairs(M.screens) do
+    if M[sc.key] == tab then
+      return i
+    end
+  end
+end
+
+--- Kod gösteren ekran mı (2, 3 ya da 4)?
+---@param tab? integer
+function M.is_code_tab(tab)
+  local n = M.screen_of(tab)
+  return n ~= nil and n ~= 1
+end
+
+--- n. ekran için yeni sekme aç; sekmeler ekran sırasına göre dizilsin.
+---@param n integer
+local function new_screen_tab(n)
+  local after = 0
+  for i = 1, n - 1 do
+    local tab = M[M.screens[i].key]
+    if tab_valid(tab) then
+      after = math.max(after, vim.api.nvim_tabpage_get_number(tab))
+    end
+  end
+  vim.cmd(after .. "tabnew")
+  local tab = vim.api.nvim_get_current_tabpage()
+  M[M.screens[n].key] = tab
+  return tab
+end
+
+--- Ekran varsa ona geç ve true döndür.
+local function switch_to(tab)
+  if not tab_valid(tab) then
+    return false
+  end
+  if vim.api.nvim_get_current_tabpage() ~= tab then
+    vim.api.nvim_set_current_tabpage(tab)
+  end
+  return true
+end
+
+function M.goto_agent()
+  if switch_to(M.agent_tab) then
+    return
+  end
+  new_screen_tab(1)
+  build_agent()
+end
+
+local start_shell ---@type fun(win: integer)
+
+--- Kod ekranı (2, 3 ya da 4) kur: gezgin + kod; sağda 2'de claude terminali,
+--- 3'te dap-ui, 4'te kabuk (hepsi aynı genişlikte). `on_ready` ekran hazır olunca (gezgin gösterildikten sonra) çağrılır.
+---@param n integer
+---@param on_ready? fun()
+local function build_code_screen(n, on_ready)
+  new_screen_tab(n)
+  local code = vim.api.nvim_get_current_win()
+  -- Snacks seçicileri (gezgin, dosya bul, grep) dosyayı bu pencerede açsın;
+  -- yoksa buftype'ı boş olan ilk pencereyi seçiyor (ör. dap-ui watches).
+  vim.w[code].snacks_main = true
+  local tabnew_buf = vim.api.nvim_get_current_buf()
+  -- 3 ve 4 2'deki dosyayla açılsın.
+  local first = scratch_buf()
+  if n ~= 2 and tab_valid(M.code_tab) then
+    local win = find_code_window(M.code_tab)
+    local buf = win and vim.api.nvim_win_get_buf(win)
+    if buf and vim.bo[buf].buftype == "" then
+      first = buf
+    end
+  end
+  vim.api.nvim_win_set_buf(code, first)
+  pcall(vim.api.nvim_buf_delete, tabnew_buf, { force = true })
+  if n == 2 then
+    show_term_in_code_tab()
+  elseif n == 4 then
+    local win = vim.api.nvim_open_win(scratch_buf(), false, { split = "right", win = -1, width = M.width() })
+    vim.wo[win].winfixwidth = true
+    start_shell(win)
+  end
+
+  local function ready()
+    -- 3'te dap-ui hep açık (bkz. workspace/debug.lua).
+    if n == 3 and (package.loaded["dapui"] or pcall(require, "dapui")) then
+      pcall(require("workspace.debug").open_ui_here)
+    end
+    M.pin()
+    if win_valid(code) then
+      vim.api.nvim_set_current_win(code) -- odak gezginde değil kodda olsun
+    end
+    if on_ready then
+      on_ready()
+    end
+  end
+  if vim.g.workspace_code_explorer == false then
+    return ready()
+  end
+  Snacks.explorer({
+    cwd = repos.root(),
+    on_show = function()
+      vim.schedule(ready)
+    end,
+  })
+end
+
+--- 2. ekrana (gezgin + kod + claude) geç, yoksa kur. `on_ready` ekran hazır olunca çağrılır.
+---@param on_ready? fun()
+function M.goto_code(on_ready)
+  if switch_to(M.code_tab) then
+    return on_ready and on_ready()
+  end
+  build_code_screen(2, on_ready)
+end
+
+--- 3. ekrana (gezgin + kod + dap-ui) geç, yoksa kur.
+---@param on_ready? fun()
+function M.goto_debug(on_ready)
+  if switch_to(M.debug_tab) then
+    return on_ready and on_ready()
+  end
+  build_code_screen(3, on_ready)
+end
+
+--- 4. ekranın sağındaki kabuk: kök klasörde. Kabuktan çıkılırsa yeniden başlar.
+start_shell = function(win)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.wo[win].winfixbuf = false
+  vim.api.nvim_win_set_buf(win, buf)
+  M.shell.buf = buf
+  vim.api.nvim_win_call(win, function()
+    vim.fn.jobstart({ vim.o.shell }, {
+      term = true,
+      cwd = repos.root(),
+      on_exit = function()
+        vim.schedule(function()
+          if M.exiting or not win_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+            return
+          end
+          start_shell(win)
+          pcall(vim.api.nvim_buf_delete, buf, { force = true })
+          if vim.api.nvim_get_current_win() == win then
+            vim.cmd.startinsert()
+          end
+        end)
+      end,
+    })
+  end)
+  vim.wo[win].winfixbuf = true -- buraya dosya açılmasın
+  no_hscroll(win)
+  -- Terminal modunda da pencereler arası geçiş (claude terminalindeki gibi).
+  vim.keymap.set("t", "<C-h>", "<Cmd>wincmd h<CR>", { buffer = buf, desc = "Go to Left Window" })
+  vim.keymap.set("t", "<C-l>", "<Cmd>wincmd l<CR>", { buffer = buf, desc = "Go to Right Window" })
+end
+
+--- 4. ekrana (gezgin + kod + kabuk) geç, yoksa kur; kabuğa odaklan.
+function M.goto_shell()
+  local function focus_shell()
+    local win = M.shell.buf and vim.fn.bufwinid(M.shell.buf)
+    if win and win ~= -1 then
+      vim.api.nvim_set_current_win(win)
+      vim.cmd.startinsert()
+    end
+  end
+  if switch_to(M.shell_tab) then
+    return focus_shell()
+  end
+  build_code_screen(4, focus_shell)
+end
+
+--- n. ekrana geç.
+---@param n integer
+function M.goto_screen(n)
+  ({ M.goto_agent, M.goto_code, M.goto_debug, M.goto_shell })[n]()
+end
+
+-- ── Ekran bar'ı (en üst satır, bufferline'ın solu) ─────────────────────────
+
+function _G.WorkspaceScreenClick(n)
+  vim.schedule(function()
+    M.goto_screen(n)
+  end)
+end
+
+--- bufferline custom_areas.left: tıklanabilir ekran etiketleri.
+function M.bar()
+  local cur = M.screen_of()
+  local items = {}
+  for i, sc in ipairs(M.screens) do
+    items[#items + 1] = {
+      text = ("%%%d@v:lua.WorkspaceScreenClick@ %d %s %%X"):format(i, i, sc.name),
+      link = i == cur and "TabLineSel" or "TabLine",
+    }
+  end
+  items[#items + 1] = { text = " ", link = "TabLineFill" }
+  return items
+end
+
+--- bufferline custom_filter: 1'de dosya sekmeleri gösterilmesin.
+function M.show_buffers()
+  return M.screen_of() ~= 1
+end
+
+--- Kod ekranında (2 ya da 3) kod penceresi kapatıldıysa yeniden, açılıştaki yerine aç:
+---   * gezgin varsa onun sağına,
+---   * yoksa en sola (sağda claude terminali ya da dap-ui sütunu kalır).
 --- Seçiciler ve gezgin dosyayı bu pencerede açar; pencere olmazsa claude
 --- terminaline açmaya çalışıp (winfixbuf) hata veriyor ya da dap-ui paneline
 --- açıyorlardı.
 ---@param enter? boolean
+---@param tab? integer kod ekranı (varsayılan: mevcut sekme kod ekranıysa o, değilse 2)
 ---@return integer?
-function M.ensure_code_window(enter)
-  if not tab_valid(M.code_tab) then
+function M.ensure_code_window(enter, tab)
+  tab = tab or (M.is_code_tab() and vim.api.nvim_get_current_tabpage() or M.code_tab)
+  if not tab_valid(tab) then
     return nil
   end
-  local win = find_code_window(M.code_tab)
+  local win = find_code_window(tab)
   if win then
     return win
   end
   local explorer, repl, term
   local term_buf = M.term_buf()
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(M.code_tab)) do
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
     if not is_float(w) then
       local buf = vim.api.nvim_win_get_buf(w)
       local ft = vim.bo[buf].filetype
@@ -545,28 +724,24 @@ function M.ensure_code_window(enter)
   local split
   if explorer then
     split = { split = "right", win = explorer }
-  elseif repl then
-    split = { split = "above", win = repl }
-  elseif term then
-    split = { split = "left", win = term }
   else
-    split = { split = "left", win = vim.api.nvim_tabpage_list_wins(M.code_tab)[1] }
+    split = { split = "left", win = -1 }
   end
   win = vim.api.nvim_open_win(scratch_buf(), enter == true, split)
   vim.w[win].snacks_main = true
-  if vim.api.nvim_get_current_tabpage() == M.code_tab then
+  if vim.api.nvim_get_current_tabpage() == tab then
     M.pin()
   end
   return win
 end
 
---- Sekme 2'de dosya için kullanılacak pencere.
+--- Kod ekranında dosya için kullanılacak pencere.
 function M.code_window()
   local cur = vim.api.nvim_get_current_win()
   if usable(cur) then
     return cur
   end
-  if vim.api.nvim_get_current_tabpage() == M.code_tab then
+  if M.is_code_tab() then
     return M.ensure_code_window(true)
   end
   local win = find_code_window(0)
@@ -621,11 +796,12 @@ end
 function M.setup()
   local group = vim.api.nvim_create_augroup("workspace_layout", { clear = true })
 
-  -- lazygit penceresine girince doğrudan tuşları alsın.
+  -- lazygit ve 4. ekrandaki kabuk penceresine girince doğrudan tuşları alsın.
   vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
     group = group,
     callback = function(ev)
-      if ev.buf == M.lg.buf and vim.api.nvim_get_current_buf() == M.lg.buf then
+      local cur = vim.api.nvim_get_current_buf()
+      if (ev.buf == M.lg.buf or ev.buf == M.shell.buf) and cur == ev.buf then
         vim.cmd.startinsert()
       end
     end,
@@ -694,12 +870,13 @@ function M.setup()
     end, { expr = true, replace_keycodes = true })
   end
 
-  -- Sekme 1'e dosya açılırsa (seçici, :e, gf, ...) sekme 2'ye taşı; sekme 1'de
-  -- yalnızca lazygit ve terminal kalsın.
+  -- 1. ekrana dosya açılırsa (seçici, :e, gf, ...) 2'ye taşı; orada yalnızca
+  -- lazygit ve claude kalsın.
   vim.api.nvim_create_autocmd("BufWinEnter", {
     group = group,
     callback = function(ev)
-      if vim.api.nvim_get_current_tabpage() ~= M.agent_tab or vim.bo[ev.buf].buftype ~= "" then
+      local screen = M.screen_of()
+      if screen ~= 1 or vim.bo[ev.buf].buftype ~= "" then
         return
       end
       local name = vim.api.nvim_buf_get_name(ev.buf)
@@ -714,7 +891,7 @@ function M.setup()
         end
         if win == M.lg.win and M.lg.buf and vim.api.nvim_buf_is_valid(M.lg.buf) then
           vim.api.nvim_win_set_buf(win, M.lg.buf)
-        elseif win ~= M.lg.win and #vim.api.nvim_tabpage_list_wins(M.agent_tab) > 1 then
+        elseif win ~= M.lg.win and #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(win)) > 1 then
           pcall(vim.api.nvim_win_close, win, false)
         end
         M.open_file(name, line)
@@ -734,10 +911,11 @@ function M.setup()
       scheduled = true
       vim.schedule(function()
         scheduled = false
-        if not M.exiting and vim.api.nvim_get_current_tabpage() == M.code_tab then
+        if not M.exiting and M.is_code_tab() then
           -- :q sonrası odak gezgine/dap-ui'a düşer; yeni kod penceresine al.
-          local had_code = find_code_window(M.code_tab) ~= nil
-          local ok, win = pcall(M.ensure_code_window)
+          local tab = vim.api.nvim_get_current_tabpage()
+          local had_code = find_code_window(tab) ~= nil
+          local ok, win = pcall(M.ensure_code_window, false, tab)
           if ok and win and not had_code and not usable(vim.api.nvim_get_current_win()) then
             vim.api.nvim_set_current_win(win)
           end

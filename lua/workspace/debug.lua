@@ -70,9 +70,9 @@ function M.statusline()
   return n > 1 and string.format(" %s (%d sessions)", name, n) or (" " .. name)
 end
 
---- dap-ui sekme 2'de (kod sekmesi) hep açık durur; oturum bitince kapanmaz.
+--- dap-ui 3. ekranda (debug) hep açık durur; oturum bitince kapanmaz.
 --- reset: dap-ui kapanırken boyutları hatırlar, her açılışta varsayılana döner.
---- Mevcut sekmede aç (kod sekmesinde olunmalı).
+--- Mevcut sekmede aç (debug ekranında olunmalı).
 function M.open_ui_here()
   require("dapui").open({ reset = true })
   -- dap-ui alt paneli tam genişlikte açılır: terminali hemen (senkron) tekrar
@@ -81,7 +81,7 @@ function M.open_ui_here()
 end
 
 function M.open_ui()
-  require("workspace.layout").goto_code(M.open_ui_here)
+  require("workspace.layout").goto_debug(M.open_ui_here)
 end
 
 function M.close_ui()
@@ -108,7 +108,7 @@ function M.setup_ui(opts)
   local dap, dapui = require("dap"), require("dapui")
   dapui.setup(opts)
 
-  -- Debug başlayınca kod sekmesine geç ve dap-ui'ı (boyutları sıfırlayarak) aç.
+  -- Debug başlayınca debug ekranına geç ve dap-ui'ı (boyutları sıfırlayarak) aç.
   dap.listeners.after.event_initialized["dapui_config"] = function()
     M.open_ui()
   end
@@ -116,10 +116,10 @@ function M.setup_ui(opts)
   dap.listeners.before.event_terminated["dapui_config"] = nil
   dap.listeners.before.event_exited["dapui_config"] = nil
 
-  -- Breakpoint'te durunca kod sekmesine geç: nvim-dap durulan satırı mevcut
-  -- sekmede açar; sekme 1'de (lazygit + terminal) açılmasın.
+  -- Breakpoint'te durunca debug ekranına geç: nvim-dap durulan satırı mevcut
+  -- sekmede açar; diğer ekranlarda açılmasın.
   dap.listeners.before.event_stopped["workspace_code_tab"] = function()
-    require("workspace.layout").goto_code()
+    require("workspace.layout").goto_debug()
   end
 end
 

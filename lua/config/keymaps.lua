@@ -5,11 +5,11 @@ local map = vim.keymap.set
 
 -- Helper to close current Vim tabpage if multiple exist, or current buffer tab via Snacks.bufdelete()
 local function close_tab_or_buffer()
-  -- Çalışma alanının kod sekmesinde (sekme 2) sekmeyi değil, buffer'ı kapat;
-  -- pencere ve düzen (gezgin, dap-ui, terminal) yerinde kalsın.
+  -- Çalışma alanının ekranlarında sekmeyi değil, buffer'ı kapat; pencere ve
+  -- düzen (gezgin, dap-ui, terminal) yerinde kalsın.
   local layout = package.loaded["workspace.layout"]
-  local in_code_tab = layout and layout.code_tab == vim.api.nvim_get_current_tabpage()
-  if #vim.api.nvim_list_tabpages() > 1 and not in_code_tab then
+  local in_screen = layout and layout.screen_of() ~= nil
+  if #vim.api.nvim_list_tabpages() > 1 and not in_screen then
     vim.cmd("tabclose")
   else
     Snacks.bufdelete()
@@ -38,18 +38,23 @@ map("n", "<leader>rt", function() require("runner").toggle() end, { desc = "Togg
 map("n", "<leader>aa", function() require("workspace.layout").focus() end, { desc = "Focus Terminal (claude)" })
 map("n", "<leader>al", function() require("workspace.layout").focus_lazygit() end, { desc = "Focus Lazygit" })
 
--- Sekmeler: 1 = lazygit + claude terminali, 2 = kod + debug.
--- Her modda (claude terminalinde ve lazygit'te de) çalışan tuşlar: Option-1 / Option-2
---   * Option Meta olarak ayarlı değilse (macOS varsayılanı) U.S. düzende "¡" / "™" gelir
---   * Ghostty / kitty / WezTerm'de Option "alt" olarak ayarlıysa <M-1> / <M-2> gelir
+-- Ekranlar (en üst satırdaki bar'a tıklayarak da seçilir):
+--   1 = lazygit + claude, 2 = gezgin + kod + claude, 3 = gezgin + kod + debug, 4 = gezgin + kod + kabuk
+-- Her modda (claude terminalinde ve lazygit'te de) çalışan tuşlar: Option-1..4
+--   * Option Meta olarak ayarlı değilse (macOS varsayılanı) U.S. düzende "¡" "™" "£" "¢" gelir
+--   * Ghostty / kitty / WezTerm'de Option "alt" olarak ayarlıysa <M-1>..<M-4> gelir
 -- (iTerm2'nin "Esc+" ayarı ESC+1 gönderir; nvim bunu terminal modunda Alt-1 olarak tanımaz.)
-local function goto_agent() require("workspace.layout").goto_agent() end
-local function goto_code() require("workspace.layout").goto_code() end
-for _, lhs in ipairs({ "<M-1>", "¡" }) do
-  map({ "n", "t", "i" }, lhs, goto_agent, { desc = "Tab 1: lazygit + terminal" })
-end
-for _, lhs in ipairs({ "<M-2>", "™" }) do
-  map({ "n", "t", "i" }, lhs, goto_code, { desc = "Tab 2: code" })
+local screen_keys = {
+  { "¡", "Screen 1: lazygit + claude" },
+  { "™", "Screen 2: code + claude" },
+  { "£", "Screen 3: code + debug" },
+  { "¢", "Screen 4: code + shell" },
+}
+for n, key in ipairs(screen_keys) do
+  local function go() require("workspace.layout").goto_screen(n) end
+  map({ "n", "t", "i" }, "<M-" .. n .. ">", go, { desc = key[2] })
+  map({ "n", "t", "i" }, key[1], go, { desc = key[2] })
+  map("n", "<leader>" .. n, go, { desc = key[2] })
 end
 -- Ekranı yeniden çiz: Terminal.app'te Cmd+K ekranı nvim'in haberi olmadan siler ve arayüz
 -- bozuk kalır (tuş nvim'e ulaşmaz, engellenemez). Option-K ile her modda düzelt.
@@ -57,8 +62,6 @@ end
 -- sıfırlayıp her şeyi baştan çizer. U.S. düzende Option-K "˚" gönderir. <M-k> eşlenmedi: LazyVim'de "satırı yukarı taşı".
 map({ "n", "t", "i", "x" }, "˚", "<Cmd>mode<CR>", { desc = "Redraw screen (after Cmd+K)" })
 
-map("n", "<leader>1", goto_agent, { desc = "Tab 1: lazygit + terminal" })
-map("n", "<leader>2", goto_code, { desc = "Tab 2: code" })
 
 -- Arama: LazyVim'in "root dir"i (aktif buffer'ın reposu) yerine nvim'in açıldığı
 -- klasörde ara (lua/workspace/repos.lua root(); sonradan :cd yapılsa da değişmez).

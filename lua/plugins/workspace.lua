@@ -5,6 +5,33 @@ return {
   -- Açılışta LazyVim dashboard'u yok; ortada lazygit açılır (lua/workspace/layout.lua).
   { "folke/snacks.nvim", opts = { dashboard = { enabled = false } } },
 
+  -- En üst satır: solda ekranlar (tıklanabilir), yanında açık dosyalar (yalnızca
+  -- kod ekranlarında). bufferline'ın kendi sekme listesi ve gezgin boşluğu yok:
+  -- ekran etiketleri her ekranda aynı yerde dursun.
+  {
+    "akinsho/bufferline.nvim",
+    optional = true,
+    opts = function(_, opts)
+      local o = opts.options or {}
+      opts.options = o
+      o.always_show_bufferline = true
+      o.show_tab_indicators = false
+      o.show_close_icon = false
+      o.offsets = {}
+      o.custom_areas = o.custom_areas or {}
+      o.custom_areas.left = function()
+        return require("workspace.layout").bar()
+      end
+      local filter = o.custom_filter
+      o.custom_filter = function(buf, bufs)
+        if not require("workspace.layout").show_buffers() then
+          return false
+        end
+        return not filter or filter(buf, bufs)
+      end
+    end,
+  },
+
   {
     "folke/which-key.nvim",
     opts = {
@@ -23,21 +50,23 @@ return {
       { "<leader>du", function() require("workspace.debug").toggle_ui() end, desc = "Dap UI" },
     },
     opts = {
-      -- Sekme 2: [dap-ui yan paneli | gezgin | kod | terminal], altta REPL.
+      -- Ekran 3: [gezgin | kod | dap-ui sütunu]. Sütun, 2. ekrandaki claude
+      -- terminaliyle aynı genişlikte tutulur (lua/workspace/layout.lua pin()):
+      -- gezgin ve kod iki ekranda aynı yerde kalır.
       -- Console yok: tüm diller çıktıyı REPL'e gönderir (go: outputMode=remote,
       -- python: console=internalConsole; bkz. lua/plugins/dap.lua).
       layouts = {
         {
-          position = "left",
-          size = 40,
+          position = "right",
+          size = 80, -- pin() claude terminalinin genişliğine ayarlar
           elements = {
-            { id = "scopes", size = 0.35 },
-            { id = "watches", size = 0.2 },
-            { id = "stacks", size = 0.25 },
-            { id = "breakpoints", size = 0.2 },
+            { id = "scopes", size = 0.25 },
+            { id = "watches", size = 0.1 },
+            { id = "stacks", size = 0.15 },
+            { id = "breakpoints", size = 0.1 },
+            { id = "repl", size = 0.4 },
           },
         },
-        { position = "bottom", size = 12, elements = { { id = "repl", size = 1 } } },
       },
     },
     config = function(_, opts)
