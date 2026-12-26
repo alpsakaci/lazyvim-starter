@@ -197,6 +197,13 @@ function M.pin()
   for _, win in ipairs(dapui_wins) do
     if vim.api.nvim_win_is_valid(win) then
       vim.wo[win].winfixwidth = true
+      -- Loglar (REPL paneli) dar sütunda kesilmesin: uzun satırlar kelime
+      -- sınırından alta kaysın. dap-ui pencereyi wrap=false ile açar.
+      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "dap-repl" then
+        vim.wo[win].wrap = true
+        vim.wo[win].linebreak = true
+        vim.wo[win].breakindent = true
+      end
     end
   end
   local col = dapui_wins[1]
